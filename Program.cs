@@ -81,12 +81,42 @@ Console.WriteLine($"活動データを{activities.Count}件読み込みました
 
 string pdfDirectory = Path.Combine("Data", "pdfs");
 
+Directory.CreateDirectory(pdfDirectory);
+
 string[] pdfFiles = Directory.GetFiles(pdfDirectory, "*.pdf");
 
-Console.WriteLine($"PDFファイルを{pdfFiles.Length}件読み込みました。");
+if(pdfFiles.Length == 0)
+{
+    Console.WriteLine("PDFファイルが見つかりません。");
+    return;
+}
+else
+{
+    Console.WriteLine($"PDFファイルを{pdfFiles.Length}件読み込みました。");
+}
 
 List<PdfChunk> pdfChunks = new();
 List<EmbeddedPdfChunk> embeddedPdfChunks = new();
+
+string cacheDirectory = Path.Combine("Data", "cache");
+string cacheFilePath = Path.Combine(cacheDirectory, "pdf_embeddings.json"  );
+
+bool loadedFromCache = false;
+
+if (File.Exists(cacheFilePath))
+{
+    string cacheJson = File.ReadAllText(cacheFilePath);
+    List<EmbeddedPdfChunk>? cachedChunks = JsonSerializer.Deserialize<List<EmbeddedPdfChunk>>(cacheJson);
+
+    if (cachedChunks is not null && cachedChunks.Count > 0)
+    {
+        embeddedPdfChunks = cachedChunks;
+        loadedFromCache = true;
+        Console.WriteLine($"保存済みPDFのEmbeddingを{embeddedPdfChunks.Count}件読み込みました。");
+
+
+    }
+}
 
 foreach(string pdfFile in pdfFiles)
 {
@@ -116,48 +146,64 @@ foreach(string pdfFile in pdfFiles)
     Console.WriteLine($"PDFチャンクを{pdfChunks.Count}件作成しました");
 
 }
+if(loadedFromCache)
+{
+    bool cacheMatches = embeddedPdfChunks.Count == pdfChunks.Count &&
+    pdfChunks.All(chunk =>
+        embeddedPdfChunks.Any(cached =>
+            cached.Chunk.FileName == chunk.FileName &&
+            cached.Chunk.PageNumber == chunk.PageNumber &&
+            cached.Chunk.Content == chunk.Content));
 
-foreach (PdfChunk chunk in pdfChunks)
-    {
-        try
+        if (!cacheMatches)
         {
-            Console.WriteLine($"{chunk.FileName} :{chunk.PageNumber}ページ目をEmbedding化しています...");
+            Console.WriteLine("PDFの内容がキャッシュと一致しないため、Embeddingを再生成します。");
 
+            loadedFromCache = false;
+            embeddedPdfChunks.Clear();
+        }
+}
+
+if(!loadedFromCache)
+{
+    try
+    {
+            foreach (PdfChunk chunk in pdfChunks)
+        {
             OpenAIEmbedding embedding = await embeddingClient.GenerateEmbeddingAsync(chunk.Content);
 
             float[] vector = embedding.ToFloats().ToArray();
 
             EmbeddedPdfChunk embeddedChunk = new()
             {
-                Chunk = chunk,
-                Embedding = vector
+                Chunk = chunk, Embedding = vector
             };
-
+        
             embeddedPdfChunks.Add(embeddedChunk);
-            Console.WriteLine($"{chunk.FileName} :{chunk.PageNumber}ページ目:{vector.Length}次元");
-
-        }
-        catch(Exception ex)
-        {
-            Console.WriteLine($"{chunk.FileName} :{chunk.PageNumber}ページ目のEmbedding化に失敗しました。");
-            Console.WriteLine($"エラーの内容:{ex.Message}");
         }
 
+        Directory.CreateDirectory(cacheDirectory);
+
+        string cacheJson = JsonSerializer.Serialize(embeddedPdfChunks);
+
+        File.WriteAllText(cacheFilePath, cacheJson);
+
+        Console.WriteLine($"Embeddingを保存しました:{cacheFilePath}");
     }
+    catch(Exception ex)
+    {
+        Console.WriteLine("Embeddingの生成・保存に失敗しました。");
+        Console.WriteLine($"エラー内容:{ex.Message}");
+        return;
+    }
+
+}
+
+
     Console.WriteLine();
-    Console.WriteLine($"PDFのEmbeddingを{embeddedPdfChunks.Count}件作成しました。");
+    Console.WriteLine($"PDFのEmbeddingを{embeddedPdfChunks.Count}件利用します。");
 
-string cacheDirectory = Path.Combine("Data", "cache");
 
-Directory.CreateDirectory(cacheDirectory);
-
-string cacheFilePath = Path.Combine(cacheDirectory, "pdf_embeddings.json");
-
-string cacheJson = JsonSerializer.Serialize(embeddedPdfChunks);
-
-File.WriteAllText(cacheFilePath, cacheJson);
-
-Console.WriteLine($"Embeddingを保存しました：{cacheFilePath}");
 /*string? wikiHtml = null;
 
 try
@@ -246,6 +292,9 @@ catch(HttpRequestException ex)
     Console.WriteLine($"エラー内容: {ex.Message}");
 }   */
 
+
+//float[]?  activityVector = null;
+
 ActivityRecord firstActivity = activities[0];
 
 string activityText = $"""
@@ -261,8 +310,27 @@ Console.WriteLine();
 Console.WriteLine("Embedding対象の文章：");
 Console.WriteLine(activityText);
 
-float[]?  activityVector = null;
 
+
+
+float[] vectorA = {1.0f,2.0f,3.0f};
+float[] vectorB ={1.0f,2.0f,3.0f};
+
+while(true)
+{   
+
+    if (pdfFiles.Length > 0 && embeddedPdfChunks.Count > 0)
+{
+
+
+}
+else
+{   
+    Console.WriteLine("PDFがありません。");
+    return;
+}
+
+/*
 try
 {
     Console.WriteLine("活動データをEmbedding化しています...");
@@ -280,13 +348,7 @@ catch(Exception ex)
     Console.WriteLine($"エラーの種類：{ex.GetType().Name}");
     Console.WriteLine($"エラー内容:{ex.Message}");
 }
-
-
-float[] vectorA = {1.0f,2.0f,3.0f};
-float[] vectorB ={1.0f,2.0f,3.0f};
-
-while(true)
-{ 
+*/
     
     Console.WriteLine("質問を入力してください:");
     string? question = Console.ReadLine();
@@ -309,6 +371,8 @@ while(true)
     
     Console.WriteLine("入力された質問：");
     Console.WriteLine(question);
+
+    Stopwatch searchWatch = Stopwatch.StartNew();
 
     float[]  questionVector;
 
@@ -344,6 +408,11 @@ while(true)
 
     var topPdfResults = pdfResults.OrderByDescending(result => result.Similarity).Take(3).ToList();
 
+    searchWatch.Stop();
+
+    Console.WriteLine();
+    Console.WriteLine($"Rag検索にかかった時間:{searchWatch.ElapsedMilliseconds}ミリ秒");
+
     Console.WriteLine();
     Console.WriteLine("類似度上位3件のPDFページ：");
 
@@ -358,7 +427,7 @@ while(true)
     {
         pdfContext += $"""
 ===参考資料===
-SOURCE_ID:P{result.PdfChunk.Chunk.PageNumber}
+SOURCE_ID:{result.PdfChunk.Chunk.FileName}:P{result.PdfChunk.Chunk.PageNumber}
 ファイル名:{result.PdfChunk.Chunk.FileName}
 
 本文：
@@ -377,8 +446,11 @@ SOURCE_ID:P{result.PdfChunk.Chunk.PageNumber}
 ・SOURCE_IDは参考資料に書かれているものをそのまま使用してください。
 ・SOURCE_IDを新しく作ってはいけません。
 ・「第○条」などの条文番号をSOURCE_IDと混同しないでください。
+・書き込みは禁止です。
 ・参考資料から答えが確認できない場合は
 「PDF資料からは確認できませんでした」と回答してください。
+
+
 
 質問：
 {question}
@@ -392,11 +464,31 @@ SOURCE_ID:P{result.PdfChunk.Chunk.PageNumber}
         Console.WriteLine();
         Console.WriteLine("PDF資料をもとにAIが回答しています...");
 
-        ChatCompletion pdfCompletion = await chatClient.CompleteChatAsync(pdfRagPrompt);
+
+        Stopwatch answerWatch = Stopwatch.StartNew();
+
+        #pragma warning disable OPENAI001
+
+        ChatCompletionOptions flexOptions = new()
+        {
+            ServiceTier = ChatServiceTier.Flex
+        };
+
+        ChatCompletion pdfCompletion = await chatClient.CompleteChatAsync([new UserChatMessage(pdfRagPrompt)],flexOptions);
+
+        #pragma warning restore OPENAI001
+
+        answerWatch.Stop();
 
         Console.WriteLine();
         Console.WriteLine("AIの回答:");
         Console.WriteLine(pdfCompletion.Content[0].Text);
+
+        Console.WriteLine();
+        Console.WriteLine($"Aiの回答時間:{answerWatch.ElapsedMilliseconds}ミリ秒");
+
+        Console.WriteLine($"入力トークン数:{pdfCompletion.Usage.InputTokenCount},出力トークン数:{pdfCompletion.Usage.OutputTokenCount},合計トークン数:{pdfCompletion.Usage.TotalTokenCount}");
+        
         Console.WriteLine();
     }
     catch(Exception ex)
@@ -405,13 +497,13 @@ SOURCE_ID:P{result.PdfChunk.Chunk.PageNumber}
         Console.WriteLine("AIの回答生成に失敗しました。");
         Console.WriteLine($"エラー内容:{ex.Message}");
         Console.WriteLine();
-    }
+        
 
-    
+    }
 
     continue;
     
-    if (activityVector is null)
+    /*if (activityVector is null)
     {
         Console.WriteLine("活動ベクトルがありません。");
         continue;
@@ -466,8 +558,8 @@ SOURCE_ID:P{result.PdfChunk.Chunk.PageNumber}
         Console.WriteLine($"エラー種類: {ex.GetType().Name}");
         Console.WriteLine($"エラー内容: {ex.Message}");
         Console.WriteLine();
-    }
-}
+    }*/
+
 static double CaculateCosineSimilarity(float[] vectorA, float[] vectorB)
 {
 
@@ -497,5 +589,6 @@ static double CaculateCosineSimilarity(float[] vectorA, float[] vectorB)
     }
 
     return dotProduct/denominator;
+}
 }
     
