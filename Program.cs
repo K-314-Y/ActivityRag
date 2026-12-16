@@ -484,6 +484,16 @@ SOURCE_ID:{result.PdfChunk.Chunk.FileName}:P{result.PdfChunk.Chunk.PageNumber}
         Console.WriteLine("AIの回答:");
         Console.WriteLine(pdfCompletion.Content[0].Text);
 
+        try
+        {
+            await DiscordAnswerSender.SendAsync(pdfCompletion.Content[0].Text);
+        }
+        catch (Exception discordException)
+        {
+            Console.WriteLine("Discordへの回答送信に失敗しました。");
+            Console.WriteLine($"エラー内容: {discordException.Message}");
+        }
+
         Console.WriteLine();
         Console.WriteLine($"Aiの回答時間:{answerWatch.ElapsedMilliseconds}ミリ秒");
 
