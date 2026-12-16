@@ -11,6 +11,9 @@ using System.Diagnostics;
 using System.Numerics;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
+using System.Security.Cryptography;
+using ActivityRag;
+using System.Reflection.Metadata.Ecma335;
 
 
 using HttpClient httpClient = new HttpClient();
@@ -97,6 +100,7 @@ else
 
 List<PdfChunk> pdfChunks = new();
 List<EmbeddedPdfChunk> embeddedPdfChunks = new();
+List<PdfFileMetaData> pdfMetadataList = new();
 
 string cacheDirectory = Path.Combine("Data", "cache");
 string cacheFilePath = Path.Combine(cacheDirectory, "pdf_embeddings.json"  );
@@ -120,8 +124,30 @@ if (File.Exists(cacheFilePath))
 
 foreach(string pdfFile in pdfFiles)
 {
-   Console.WriteLine();
-   Console.WriteLine($"PDF名:{Path.GetFileName(pdfFile)}");
+    FileInfo fileInfo = new FileInfo(pdfFile);
+
+    string fileHash;
+
+    using (FileStream stream = File.OpenRead(pdfFile))
+    {
+        fileHash = Convert.ToHexString(SHA256.HashData(stream));
+    }
+
+    PdfFileMetaData metadata = new()
+    {
+        FileName = fileInfo.Name,
+        FileSize = fileInfo.Length,
+        LastModifiedUtc = fileInfo.LastWriteTimeUtc,
+        FileHash = fileHash
+    };
+
+    Console.WriteLine($"ファイル名：{metadata.FileName}");
+    Console.WriteLine($"サイズ：{metadata.FileSize}");
+    Console.WriteLine($"更新日時：{metadata.LastModifiedUtc}");
+    Console.WriteLine($"ハッシュ値：{metadata.FileHash}");
+
+    Console.WriteLine();
+    Console.WriteLine($"PDF名:{Path.GetFileName(pdfFile)}");
 
    using PdfDocument document  = PdfDocument.Open(pdfFile);
 
@@ -144,6 +170,7 @@ foreach(string pdfFile in pdfFiles)
 
     Console.WriteLine();
     Console.WriteLine($"PDFチャンクを{pdfChunks.Count}件作成しました");
+
 
 }
 if(loadedFromCache)
@@ -311,10 +338,16 @@ Console.WriteLine("Embedding対象の文章：");
 Console.WriteLine(activityText);
 
 
-
+if (args.Contains("--benchmark", StringComparer.OrdinalIgnoreCase))
+{
+    await RagBenchmark.RunAsync(chatClient, embeddingClient, pdfChunks, embeddedPdfChunks);
+    return;
+}
 
 float[] vectorA = {1.0f,2.0f,3.0f};
 float[] vectorB ={1.0f,2.0f,3.0f};
+
+Func<string, Task<string>> ragHandler = AskAsync;
 
 while(true)
 {   
@@ -367,141 +400,15 @@ catch(Exception ex)
         Console.WriteLine("プログラムを終了します。");
         break;
     }
-    
-    
-    Console.WriteLine("入力された質問：");
-    Console.WriteLine(question);
 
-    Stopwatch searchWatch = Stopwatch.StartNew();
-
-    float[]  questionVector;
-
-    try
-    {
-        Console.WriteLine("質問をEmbedding化しています...");
-
-        OpenAIEmbedding questionEmbedding = await embeddingClient.GenerateEmbeddingAsync(question);
-
-        questionVector = questionEmbedding.ToFloats().ToArray();
-
-        Console.WriteLine($"質問ベクトル：{questionVector.Length}次元");
-    }
-    catch(Exception ex)
-    {
-        Console.WriteLine("質問のEmbedding生成に失敗しました。");
-        Console.WriteLine($"エラーの種類：{ex.GetType().Name}");
-        Console.WriteLine($"エラー内容：{ex.Message}");
-
-        continue;
-    }
-
-    List<(EmbeddedPdfChunk PdfChunk,  double Similarity)> pdfResults = new();
-
-    foreach(EmbeddedPdfChunk embeddedPdfChunk in embeddedPdfChunks)
-    {
-        double pdfSimilarity = CaculateCosineSimilarity(embeddedPdfChunk.Embedding,questionVector);
-
-        Console.WriteLine($"{embeddedPdfChunk.Chunk.FileName}/PDF{embeddedPdfChunk.Chunk.PageNumber}ページ目との類似度:{pdfSimilarity:F4}");
-
-        pdfResults.Add((embeddedPdfChunk, pdfSimilarity));
-    }
-
-    var topPdfResults = pdfResults.OrderByDescending(result => result.Similarity).Take(3).ToList();
-
-    searchWatch.Stop();
+    string answer = await ragHandler(question);
 
     Console.WriteLine();
-    Console.WriteLine($"Rag検索にかかった時間:{searchWatch.ElapsedMilliseconds}ミリ秒");
-
-    Console.WriteLine();
-    Console.WriteLine("類似度上位3件のPDFページ：");
-
-    foreach(var result in topPdfResults)
-    {
-        Console.WriteLine($"{result.PdfChunk.Chunk.FileName}/PDF{result.PdfChunk.Chunk.PageNumber}ページ目 類似度:{result.Similarity:F4}");
-    }
-
-    string pdfContext = "";
-
-    foreach(var result in topPdfResults)
-    {
-        pdfContext += $"""
-===参考資料===
-SOURCE_ID:{result.PdfChunk.Chunk.FileName}:P{result.PdfChunk.Chunk.PageNumber}
-ファイル名:{result.PdfChunk.Chunk.FileName}
-
-本文：
-{result.PdfChunk.Chunk.Content}
-""";
-    }
-
-    string pdfRagPrompt = $"""
-あなたはPDF資料をもとに質問へ回答するアシスタントです。
-
-次のルールを守ってください。
-・参考資料に書かれている情報だけを使って回答してください。
-・参考資料にない内容は推測しないでください。
-・日本語で簡潔に回答してください。
-・回答に使用した参考資料のSOURCE_IDを最後に示してください。
-・SOURCE_IDは参考資料に書かれているものをそのまま使用してください。
-・SOURCE_IDを新しく作ってはいけません。
-・「第○条」などの条文番号をSOURCE_IDと混同しないでください。
-・書き込みは禁止です。
-・参考資料から答えが確認できない場合は
-「PDF資料からは確認できませんでした」と回答してください。
-
-
-
-質問：
-{question}
-
-参考資料：
-{pdfContext}
-""";
-
-    try
-    {
-        Console.WriteLine();
-        Console.WriteLine("PDF資料をもとにAIが回答しています...");
-
-
-        Stopwatch answerWatch = Stopwatch.StartNew();
-
-        #pragma warning disable OPENAI001
-
-        ChatCompletionOptions flexOptions = new()
-        {
-            ServiceTier = ChatServiceTier.Flex
-        };
-
-        ChatCompletion pdfCompletion = await chatClient.CompleteChatAsync([new UserChatMessage(pdfRagPrompt)],flexOptions);
-
-        #pragma warning restore OPENAI001
-
-        answerWatch.Stop();
-
-        Console.WriteLine();
-        Console.WriteLine("AIの回答:");
-        Console.WriteLine(pdfCompletion.Content[0].Text);
-
-        Console.WriteLine();
-        Console.WriteLine($"Aiの回答時間:{answerWatch.ElapsedMilliseconds}ミリ秒");
-
-        Console.WriteLine($"入力トークン数:{pdfCompletion.Usage.InputTokenCount},出力トークン数:{pdfCompletion.Usage.OutputTokenCount},合計トークン数:{pdfCompletion.Usage.TotalTokenCount}");
-        
-        Console.WriteLine();
-    }
-    catch(Exception ex)
-    {
-        Console.WriteLine();
-        Console.WriteLine("AIの回答生成に失敗しました。");
-        Console.WriteLine($"エラー内容:{ex.Message}");
-        Console.WriteLine();
-        
-
-    }
+    Console.WriteLine("AIの回答：");
+    Console.WriteLine(answer);
 
     continue;
+
     
     /*if (activityVector is null)
     {
@@ -560,6 +467,144 @@ SOURCE_ID:{result.PdfChunk.Chunk.FileName}:P{result.PdfChunk.Chunk.PageNumber}
         Console.WriteLine();
     }*/
 
+}
+
+async Task<string> AskAsync(string question)
+{
+    Console.WriteLine("入力された質問：");
+    Console.WriteLine(question);
+
+    Stopwatch searchWatch = Stopwatch.StartNew();
+
+    float[] questionVector;
+
+    try
+    {
+        Console.WriteLine("質問をEmbedding化しています...");
+
+        OpenAIEmbedding questionEmbedding = await embeddingClient.GenerateEmbeddingAsync(question);
+
+        questionVector = questionEmbedding.ToFloats().ToArray();
+
+        Console.WriteLine($"質問ベクトル：{questionVector.Length}次元");
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine("質問のEmbedding生成に失敗しました。");
+        Console.WriteLine($"エラーの種類：{ex.GetType().Name}");
+        Console.WriteLine($"エラー内容：{ex.Message}");
+
+        return "質問のEmbedding生成に失敗しました。";
+
+    }
+
+    List<(EmbeddedPdfChunk PdfChunk, double Similarity)> pdfResults = new();
+
+    foreach (EmbeddedPdfChunk embeddedPdfChunk in embeddedPdfChunks)
+    {
+        double pdfSimilarity = CaculateCosineSimilarity(embeddedPdfChunk.Embedding, questionVector);
+
+        Console.WriteLine($"{embeddedPdfChunk.Chunk.FileName}/PDF{embeddedPdfChunk.Chunk.PageNumber}ページ目との類似度:{pdfSimilarity:F4}");
+
+        pdfResults.Add((embeddedPdfChunk, pdfSimilarity));
+    }
+
+    var topPdfResults = pdfResults.OrderByDescending(result => result.Similarity).Take(3).ToList();
+
+    searchWatch.Stop();
+
+    Console.WriteLine();
+    Console.WriteLine($"Rag検索にかかった時間:{searchWatch.ElapsedMilliseconds}ミリ秒");
+
+    Console.WriteLine();
+    Console.WriteLine("類似度上位3件のPDFページ：");
+
+    foreach (var result in topPdfResults)
+    {
+        Console.WriteLine($"{result.PdfChunk.Chunk.FileName}/PDF{result.PdfChunk.Chunk.PageNumber}ページ目 類似度:{result.Similarity:F4}");
+    }
+
+    string pdfContext = "";
+
+    foreach (var result in topPdfResults)
+    {
+        pdfContext += $"""
+===参考資料===
+SOURCE_ID:{result.PdfChunk.Chunk.FileName}:P{result.PdfChunk.Chunk.PageNumber}
+ファイル名:{result.PdfChunk.Chunk.FileName}
+
+本文：
+{result.PdfChunk.Chunk.Content}
+""";
+    }
+
+    string pdfRagPrompt = $"""
+あなたはPDF資料をもとに質問へ回答するアシスタントです。
+
+次のルールを守ってください。
+・参考資料に書かれている情報だけを使って回答してください。
+・参考資料にない内容は推測しないでください。
+・日本語で簡潔に回答してください。
+・回答に使用した参考資料のSOURCE_IDを最後に示してください。
+・SOURCE_IDは参考資料に書かれているものをそのまま使用してください。
+・SOURCE_IDを新しく作ってはいけません。
+・「第○条」などの条文番号をSOURCE_IDと混同しないでください。
+・書き込みは禁止です。
+・参考資料から答えが確認できない場合は
+「PDF資料からは確認できませんでした」と回答してください。
+
+
+
+質問：
+{question}
+
+参考資料：
+{pdfContext}
+""";
+
+    try
+    {
+        Console.WriteLine();
+        Console.WriteLine("PDF資料をもとにAIが回答しています...");
+
+
+        Stopwatch answerWatch = Stopwatch.StartNew();
+
+#pragma warning disable OPENAI001
+
+        ChatCompletionOptions flexOptions = new()
+        {
+            ServiceTier = ChatServiceTier.Flex
+        };
+
+        ChatCompletion pdfCompletion = await chatClient.CompleteChatAsync([new UserChatMessage(pdfRagPrompt)], flexOptions);
+
+#pragma warning restore OPENAI001
+
+        answerWatch.Stop();
+
+        string answer = pdfCompletion.Content[0].Text;
+
+        Console.WriteLine();
+        Console.WriteLine($"Aiの回答時間:{answerWatch.ElapsedMilliseconds}ミリ秒");
+
+        Console.WriteLine($"入力トークン数:{pdfCompletion.Usage.InputTokenCount},出力トークン数:{pdfCompletion.Usage.OutputTokenCount},合計トークン数:{pdfCompletion.Usage.TotalTokenCount}");
+
+        Console.WriteLine();
+
+        return answer;
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine();
+        Console.WriteLine("AIの回答生成に失敗しました。");
+        Console.WriteLine($"エラー内容:{ex.Message}");
+        Console.WriteLine();
+
+        return "AIの回答生成に失敗しました。";
+    }
+}
+
 static double CaculateCosineSimilarity(float[] vectorA, float[] vectorB)
 {
 
@@ -572,23 +617,21 @@ static double CaculateCosineSimilarity(float[] vectorA, float[] vectorB)
     double magnitudeA = 0;
     double magnitudeB = 0;
 
-    for(int i = 0; i< vectorA.Length; i++)
+    for (int i = 0; i < vectorA.Length; i++)
     {
-        dotProduct += vectorA[i]*vectorB[i];
+        dotProduct += vectorA[i] * vectorB[i];
 
-        magnitudeA += vectorA[i]*vectorA[i];
+        magnitudeA += vectorA[i] * vectorA[i];
 
-        magnitudeB += vectorB[i]*vectorB[i];
+        magnitudeB += vectorB[i] * vectorB[i];
     }
 
-    double denominator = Math.Sqrt(magnitudeA)*Math.Sqrt(magnitudeB);
+    double denominator = Math.Sqrt(magnitudeA) * Math.Sqrt(magnitudeB);
 
     if (denominator == 0)
     {
         return 0;
     }
 
-    return dotProduct/denominator;
+    return dotProduct / denominator;
 }
-}
-    
