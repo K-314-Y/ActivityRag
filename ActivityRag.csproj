@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -11,6 +11,7 @@
     <PackageReference Include="AngleSharp" Version="1.5.2" />
     <PackageReference Include="OpenAI" Version="2.12.0" />
     <PackageReference Include="PdfPig" Version="0.1.15" />
+    <PackageReference Include="Discord.Net" Version="3.20.2" />
   </ItemGroup>
 
 </Project>
