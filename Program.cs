@@ -16,6 +16,7 @@ using ActivityRag;
 using System.Reflection.Metadata.Ecma335;
 using OpenAI;
 using System.ClientModel;
+using ActivityRag.Services;
 
 
 using HttpClient httpClient = new HttpClient();
@@ -563,7 +564,7 @@ async Task<string> AskAsync(string question)
 
     foreach (EmbeddedPdfChunk embeddedPdfChunk in embeddedPdfChunks)
     {
-        double pdfSimilarity = CaculateCosineSimilarity(embeddedPdfChunk.Embedding, questionVector);
+        double pdfSimilarity = VectorService.CalculateCosineSimilarity(embeddedPdfChunk.Embedding, questionVector);
 
         Console.WriteLine($"{embeddedPdfChunk.Chunk.FileName}/PDF{embeddedPdfChunk.Chunk.PageNumber}ページ目との類似度:{pdfSimilarity:F4}");
 
@@ -666,33 +667,3 @@ SOURCE_ID:{result.PdfChunk.Chunk.FileName}:P{result.PdfChunk.Chunk.PageNumber}
     }
 }
 
-static double CaculateCosineSimilarity(float[] vectorA, float[] vectorB)
-{
-
-    if (vectorA.Length != vectorB.Length)
-    {
-        throw new ArgumentException("2つのベクトルの長さが違います。");
-    }
-
-    double dotProduct = 0;
-    double magnitudeA = 0;
-    double magnitudeB = 0;
-
-    for (int i = 0; i < vectorA.Length; i++)
-    {
-        dotProduct += vectorA[i] * vectorB[i];
-
-        magnitudeA += vectorA[i] * vectorA[i];
-
-        magnitudeB += vectorB[i] * vectorB[i];
-    }
-
-    double denominator = Math.Sqrt(magnitudeA) * Math.Sqrt(magnitudeB);
-
-    if (denominator == 0)
-    {
-        return 0;
-    }
-
-    return dotProduct / denominator;
-}

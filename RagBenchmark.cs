@@ -3,7 +3,7 @@ using System.Text;
 using ActivityRag.Models;
 using OpenAI.Chat;
 using OpenAI.Embeddings;
-
+using ActivityRag.Services;
 internal static class RagBenchmark
 {
     public static async Task RunAsync(
@@ -41,7 +41,7 @@ internal static class RagBenchmark
             .Select(item => new
             {
                 item.Chunk,
-                Similarity = CalculateCosineSimilarity(item.Embedding, questionVector)
+                Similarity = VectorService.CalculateCosineSimilarity(item.Embedding, questionVector)
             })
             .OrderByDescending(item => item.Similarity)
             .Take(3)
@@ -141,25 +141,5 @@ internal static class RagBenchmark
 """;
     }
 
-    private static double CalculateCosineSimilarity(float[] vectorA, float[] vectorB)
-    {
-        if (vectorA.Length != vectorB.Length)
-        {
-            throw new ArgumentException("2つのベクトルの長さが違います。");
-        }
 
-        double dotProduct = 0;
-        double magnitudeA = 0;
-        double magnitudeB = 0;
-
-        for (int i = 0; i < vectorA.Length; i++)
-        {
-            dotProduct += vectorA[i] * vectorB[i];
-            magnitudeA += vectorA[i] * vectorA[i];
-            magnitudeB += vectorB[i] * vectorB[i];
-        }
-
-        double denominator = Math.Sqrt(magnitudeA) * Math.Sqrt(magnitudeB);
-        return denominator == 0 ? 0 : dotProduct / denominator;
-    }
 }
