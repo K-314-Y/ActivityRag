@@ -454,6 +454,16 @@ catch(Exception ex)
 
     string answer = await ragHandler(question);
 
+    try
+    {
+        await DiscordAnswerSender.SendAsync(answer);
+    }
+    catch (Exception discordException)
+    {
+        Console.WriteLine("Discordへの回答送信に失敗しました。");
+        Console.WriteLine($"エラー内容: {discordException.Message}");
+    }
+
     Console.WriteLine();
     Console.WriteLine("AIの回答：");
     Console.WriteLine(answer);
