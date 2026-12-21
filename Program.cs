@@ -14,38 +14,89 @@ using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 using System.Security.Cryptography;
 using ActivityRag;
 using System.Reflection.Metadata.Ecma335;
+using OpenAI;
+using System.ClientModel;
 
 
 using HttpClient httpClient = new HttpClient();
 
-string? apiKey = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
+string provider = Environment.GetEnvironmentVariable("AI_PROVIDER") ?? "openai";
+
+provider = provider.Trim().ToLowerInvariant();
+
+
+if (provider != "openai" && provider != "gemini")
+{
+    Console.WriteLine("AI_PROVIDERの設定が正しくありません。");
+    return;
+}
+
+if(provider == "gemini")
+{
+    Console.WriteLine("geminiへの接続はまだ実装されていません");
+    return;
+
+}
+
+
+Console.WriteLine($"API提供元:{provider}");
+
+string? apiKey = Environment.GetEnvironmentVariable("AI_API_KEY");
+string? model = Environment.GetEnvironmentVariable("AI_CHAT_MODEL");
+string? embeddingModel = Environment.GetEnvironmentVariable("AI_EMBEDDING_MODEL");
+
+if(provider == "openai" && 
+    apiKey is null &&  
+    model is null && 
+    embeddingModel is null)
+{
+    apiKey = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
+    model = Environment.GetEnvironmentVariable("OPENAI_CHAT_MODEL");
+    embeddingModel = Environment.GetEnvironmentVariable("OPENAI_EMBEDDING_MODEL");
+
+}
 
 if (string.IsNullOrWhiteSpace(apiKey))
 {
-    Console.WriteLine("環境変数 'OPENAI_API_KEY' が設定されていません。");
+    Console.WriteLine("APIキー が設定されていません。");
     return;
 }
 
-string? model = Environment.GetEnvironmentVariable("OPENAI_CHAT_MODEL");
 
 if(string.IsNullOrWhiteSpace(model))
 {
-    Console.WriteLine("環境変数 'OPENAI_CHAT_MODEL' が設定されていません。");
+    Console.WriteLine("回答生成モデルが設定されていません。");
     return;
 }
 
-string? embeddingModel = Environment.GetEnvironmentVariable("OPENAI_EMBEDDING_MODEL");
 
 if (string.IsNullOrWhiteSpace(embeddingModel))
 {
-    Console.WriteLine("環境変数'OPENAI_EMBEDDING_MODEL'が設定されていません");
+    Console.WriteLine("Embeddingモデルが設定されていません");
     return;
 }
 
-ChatClient chatClient = new(model:model,apiKey:apiKey);
+string baseUrl;
 
-EmbeddingClient embeddingClient = new(model:embeddingModel, apiKey:apiKey);
+if(provider == "gemini")
+{
+    baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai/";
+}
+else
+{
+    baseUrl = "https://api.openai.com/v1";
+}
 
+OpenAIClientOptions clientOptions = new()
+{
+    Endpoint = new Uri(baseUrl)
+};
+
+ApiKeyCredential credential = new(apiKey);
+
+ChatClient chatClient = new(model:model,credential:credential,options:clientOptions);
+
+EmbeddingClient embeddingClient = new(model:embeddingModel,credential:credential,options:clientOptions);
 
 //string wikiUrl = "https://wiki.cas-ru.com/ja/info-tech";
 
